@@ -1483,6 +1483,11 @@ window.AMOC_FIGURES = [
     "v": 5,
     "file": "figures/Ch_SPM_Figure_Mechanism_v5.jpg",
     "mtime": 1793981913
+   },
+   {
+    "v": 6,
+    "file": "figures/Ch_SPM_Figure_Mechanism_v6.jpg",
+    "mtime": 1795797579
    }
   ]
  },
