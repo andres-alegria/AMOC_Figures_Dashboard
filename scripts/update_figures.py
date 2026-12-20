@@ -9,11 +9,16 @@ or manually:  python3 scripts/update_figures.py
   or a text name starting with a letter, e.g. CRD, for figures not yet numbered)
 - The report cover is the one exception: AMOC_Cover_v<version>.(png|jpg|jpeg)
   becomes the single card of the dashboard's own "Cover" tab
-- Merges them into figures-data.js, PRESERVING existing titles, captions,
-  notes and contacts. New figures get empty metadata you can fill in by
-  editing figures-data.js, and a figure whose files have all been deleted
-  is dropped from figures-data.js (delete its row in Figures.xlsx too, or
-  the dashboard will keep showing it as a figure with no file).
+- Merges them into figures-data.js. Titles (the "Intent" column), captions,
+  notes, contacts and dates are read from Figures.xlsx, which is the master
+  copy the dashboard itself loads at run time; figures-data.js only carries
+  them so the cards still read correctly if the spreadsheet fails to load.
+  Without openpyxl installed the existing metadata is carried forward
+  instead - which goes stale the moment a figure is renumbered, so install
+  it (pip install openpyxl) before renumbering anything.
+- A figure whose files have all been deleted is dropped from figures-data.js
+  (delete its row in Figures.xlsx too, or the dashboard will keep showing it
+  as a figure with no file).
 - Generates a small JPEG thumbnail in thumbs/ for any figure file that
   doesn't have one yet, and rebuilds any thumbnail that is older than its
   figure file - so replacing a figure in place without bumping the version
@@ -33,6 +38,39 @@ COVER = re.compile(r'^AMOC_Cover_v(\d+)\.(png|jpe?g)$', re.I)
 def chapter_key(ch):
     return ch if ch == 'SPM' else int(ch)
 
+def load_sheet():
+    """Figure metadata from Figures.xlsx, keyed the same way the dashboard keys it."""
+    path = os.path.join(ROOT, 'Figures.xlsx')
+    if not os.path.exists(path):
+        return {}
+    try:
+        import openpyxl
+    except ImportError:
+        print('note: openpyxl missing, keeping the metadata already in figures-data.js')
+        return {}
+    ws = openpyxl.load_workbook(path, data_only=True).active
+    head = [str(c.value or '').strip().lower() for c in ws[1]]
+    def col(*names):
+        for n in names:
+            if n in head:
+                return head.index(n)
+        return -1
+    ix = dict(ch=col('chapter'), fig=col('figure'), title=col('intent', 'title'),
+              caption=col('caption'), notes=col('notes'),
+              contact=col('contact'), date=col('date'))
+    if ix['ch'] == -1 or ix['fig'] == -1:
+        return {}
+    out = {}
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        get = lambda k: '' if ix[k] == -1 or row[ix[k]] is None else str(row[ix[k]]).strip()
+        ch, fig = get('ch'), get('fig')
+        if not ch or not fig:
+            continue
+        fid = 'cover' if ch.lower() == 'cover' else 'ch{}-fig{}'.format(
+            'SPM' if ch.upper() == 'SPM' else ch, fig.lower())
+        out[fid] = {k: get(k) for k in ('title', 'caption', 'notes', 'contact', 'date')}
+    return out
+
 def load_existing():
     if not os.path.exists(DATA_JS):
         return []
@@ -42,6 +80,7 @@ def load_existing():
 
 def main():
     records = {r['id']: r for r in load_existing()}
+    sheet = load_sheet()
     found = {}
     for name in sorted(os.listdir(FIG_DIR)):
         cov = COVER.match(name)
@@ -73,6 +112,8 @@ def main():
         versions = sorted(info['versions'], key=lambda v: v['v'])
         if fid in records:
             records[fid]['versions'] = versions
+            # the spreadsheet wins: carried-forward text goes stale on a renumber
+            records[fid].update(sheet.get(fid, {}))
         else:
             records[fid] = {
                 'id': fid, 'chapter': info['ch'], 'figure': info['num'], 'variant': info['var'],
@@ -81,6 +122,7 @@ def main():
                 'title': '', 'caption': '', 'notes': '', 'contact': '', 'date': '',
                 'versions': versions,
             }
+            records[fid].update(sheet.get(fid, {}))
 
     # the cover first, then the chapters and the SPM; within a chapter,
     # numbered figures first, then named figures alphabetically
